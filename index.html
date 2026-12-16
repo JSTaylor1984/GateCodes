@@ -14,15 +14,15 @@
   header { background:var(--accent); color:#fff; padding:14px 16px; font-size:1.2rem; font-weight:600; }
   main { max-width:700px; margin:0 auto; padding:12px; }
   .row { display:flex; gap:8px; margin-bottom:10px; }
-  input { flex:1; padding:12px; font-size:1rem; border:1px solid #bbb; border-radius:8px;
+  input { flex:1; min-width:0; padding:12px; font-size:1rem; border:1px solid #bbb; border-radius:8px;
           background:var(--card); color:var(--text); }
   button { padding:12px 16px; font-size:1rem; border:0; border-radius:8px;
-           background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+           background:var(--accent); color:#fff; font-weight:600; cursor:pointer; white-space:nowrap; }
   #status { color:var(--muted); font-size:.9rem; margin:6px 0 10px; }
   .card { background:var(--card); border-radius:10px; padding:12px; margin-bottom:10px;
           box-shadow:0 1px 3px rgba(0,0,0,.15); }
   .addr { font-weight:600; }
-  .code { font-size:1.6rem; font-weight:700; color:var(--accent); margin:4px 0; letter-spacing:.5px; }
+  .code { font-size:1.6rem; font-weight:700; color:var(--accent); margin:4px 0; letter-spacing:.5px; word-break:break-word; }
   .meta { color:var(--muted); font-size:.9rem; }
   .card a { color:var(--accent); font-weight:600; text-decoration:none; }
 </style>
@@ -73,13 +73,26 @@ function parseCSV(text) {
 }
 
 function toObjects(table) {
-  const headers = table[0].map(h => h.trim().toLowerCase());
+  if (!table.length) return [];
+  const norm = h => h.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const alias = {
+    address: "address", street: "address", streetaddress: "address",
+    fulladdress: "fulladdress",
+    zip: "zip", zipcode: "zip", postalcode: "zip",
+    gatecode: "gatecode", gatecodes: "gatecode", code: "gatecode", gate: "gatecode",
+    notes: "notes", note: "notes", comments: "notes",
+    lat: "lat", latitude: "lat",
+    lng: "lng", lon: "lng", long: "lng", longitude: "lng"
+  };
+  const headers = table[0].map(h => alias[norm(h)] || norm(h));
   return table.slice(1).map(r => {
-    const o = {};
-    headers.forEach((h, i) => o[h] = (r[i] || "").trim());
-    o.lat = parseFloat(o.lat); o.lng = parseFloat(o.lng);
+    const o = { address: "", fulladdress: "", zip: "", gatecode: "", notes: "" };
+    headers.forEach((h, i) => { if (h) o[h] = (r[i] || "").trim(); });
+    o.display = o.fulladdress || o.address;
+    o.lat = parseFloat(o.lat);
+    o.lng = parseFloat(o.lng);
     return o;
-  });
+  }).filter(o => o.display || o.gatecode);
 }
 
 function miles(lat1, lon1, lat2, lon2) {
@@ -91,34 +104,38 @@ function miles(lat1, lon1, lat2, lon2) {
 }
 
 function esc(s) {
-  return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  return String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
 
 function render(list, note) {
   $("status").textContent = note;
   $("results").innerHTML = list.slice(0, MAX_RESULTS).map(r => {
     const hasGeo = !isNaN(r.lat) && !isNaN(r.lng);
-    const dist = r._dist != null ? ` · ${r._dist < 0.1 ? Math.round(r._dist*5280)+" ft" : r._dist.toFixed(2)+" mi"} away` : "";
+    const dist = r._dist != null
+      ? ` · ${r._dist < 0.1 ? Math.round(r._dist * 5280) + " ft" : r._dist.toFixed(2) + " mi"} away`
+      : "";
     const nav = hasGeo
       ? `<a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${r.lat},${r.lng}">Directions</a>`
-      : `<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.address + " " + r.zip)}">Map</a>`;
+      : `<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.display + " " + r.zip)}">Map</a>`;
     return `<div class="card">
-      <div class="addr">${esc(r.address)}</div>
+      <div class="addr">${esc(r.display)}</div>
       <div class="code">${esc(r.gatecode)}</div>
       <div class="meta">${esc(r.zip)}${dist}</div>
       ${r.notes ? `<div class="meta">${esc(r.notes)}</div>` : ""}
       <div style="margin-top:6px">${nav}</div>
     </div>`;
-  }).join("") || "<p class='meta'>No matches.</p>";
+  }).join("");
 }
 
 function doSearch() {
   const q = $("search").value.trim().toLowerCase();
   if (!q) { render([], `${rows.length} gate codes loaded. Tap “Near me” or search.`); return; }
-  const hits = rows.filter(r => `${r.address} ${r.zip} ${r.notes}`.toLowerCase().includes(q))
-                   .map(r => ({...r, _dist: userPos && !isNaN(r.lat) ? miles(userPos.lat, userPos.lng, r.lat, r.lng) : null}));
+  const hits = rows
+    .filter(r => `${r.display} ${r.zip} ${r.notes}`.toLowerCase().includes(q))
+    .map(r => ({ ...r, _dist: userPos && !isNaN(r.lat) ? miles(userPos.lat, userPos.lng, r.lat, r.lng) : null }));
   if (userPos) hits.sort((a, b) => (a._dist ?? 1e9) - (b._dist ?? 1e9));
-  render(hits, `${hits.length} match${hits.length === 1 ? "" : "es"}`);
+  render(hits, `${hits.length} match${hits.length === 1 ? "" : "es"}` +
+    (hits.length > MAX_RESULTS ? ` (showing first ${MAX_RESULTS})` : ""));
 }
 
 function nearMe() {
@@ -126,16 +143,20 @@ function nearMe() {
   $("status").textContent = "Getting your location…";
   navigator.geolocation.getCurrentPosition(pos => {
     userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    const near = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng))
-      .map(r => ({...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng)}))
+    const near = rows
+      .filter(r => !isNaN(r.lat) && !isNaN(r.lng))
+      .map(r => ({ ...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng) }))
       .filter(r => r._dist <= NEAR_RADIUS_MILES)
       .sort((a, b) => a._dist - b._dist);
     render(near, near.length
       ? `${near.length} gate code(s) within ${NEAR_RADIUS_MILES} mi (GPS accuracy ±${Math.round(pos.coords.accuracy)} m)`
       : `Nothing within ${NEAR_RADIUS_MILES} mi. Try searching instead.`);
   }, err => {
-    const msg = {1:"Location permission denied. Enable location for this site in your browser settings.",
-                 2:"Location unavailable. Check GPS/signal.", 3:"Location request timed out. Try again."};
+    const msg = {
+      1: "Location permission denied. Enable location for this site in your browser settings.",
+      2: "Location unavailable. Check GPS/signal.",
+      3: "Location request timed out. Try again."
+    };
     $("status").textContent = msg[err.code] || "Could not get location.";
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
 }
@@ -147,7 +168,8 @@ async function load() {
     const text = await res.text();
     try { localStorage.setItem("gatecodes_csv", text); } catch (e) {}
     rows = toObjects(parseCSV(text));
-    render([], `${rows.length} gate codes loaded. Tap “Near me” or search.`);
+    const withGeo = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng)).length;
+    render([], `${rows.length} gate codes loaded (${withGeo} with GPS). Tap “Near me” or search.`);
   } catch (e) {
     let cached = null;
     try { cached = localStorage.getItem("gatecodes_csv"); } catch (e2) {}

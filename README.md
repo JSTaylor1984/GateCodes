@@ -11,7 +11,8 @@ receive the notifications:
 2. Select **Deploy → New deployment → Web app**. Set **Execute as** to **Me**
    and **Who has access** to **Anyone**, then deploy and authorize the requested
    email permission.
-3. Copy the deployed web app URL into `INVALID_REPORT_ENDPOINT` in `index.html`.
+3. The current deployment URL is configured in `index.html`. If you create a
+   new deployment, replace `INVALID_REPORT_ENDPOINT` with its URL.
 4. Publish the updated page.
 
 After setup, clicking **Report invalid code** sends the entry details directly

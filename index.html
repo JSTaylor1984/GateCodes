@@ -20,6 +20,7 @@
            background:var(--accent); color:#fff; font-weight:600; cursor:pointer; white-space:nowrap; }
   .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
                      overflow:hidden; clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
+  #wideNearBtn { margin-bottom:10px; }
   #status { color:var(--muted); font-size:.9rem; margin:6px 0 10px; }
   .card { background:var(--card); border-radius:10px; padding:12px; margin-bottom:10px;
           box-shadow:0 1px 3px rgba(0,0,0,.15); }
@@ -37,6 +38,7 @@
     <label class="visually-hidden" for="search">Search address, street, or zip code</label>
     <input id="search" type="search" placeholder="Search address, street, zip..." aria-controls="results">
   </div>
+  <button id="wideNearBtn" hidden>📍 Search within 1 mile</button>
   <div id="status" role="status" aria-live="polite">Loading gate codes…</div>
   <div id="results" aria-label="Gate code results"></div>
 </main>
@@ -45,6 +47,7 @@
 // ====== CONFIG ======
 const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRctCTTuhMRrHoIEWvrwizhJckNTRJWsgb_davDUagVr1K5tvyS-FbGvMvcsFYT5fACCpRVD-XuxDu8/pub?gid=923509075&single=true&output=csv";
 const NEAR_RADIUS_MILES = 0.5;   // how far to look when using "Near me"
+const WIDE_NEAR_RADIUS_MILES = 1;
 const MAX_RESULTS = 50;
 const NEAR_MAX_RESULTS = 10;   // how many to show for "Near me"  
 // ====================
@@ -147,7 +150,7 @@ function doSearch() {
     (hits.length > MAX_RESULTS ? ` (showing first ${MAX_RESULTS})` : ""));
 }
 
-function nearMe() {
+function nearMe(radius = NEAR_RADIUS_MILES) {
   if (!navigator.geolocation) { $("status").textContent = "GPS not supported on this device."; return; }
   $("status").textContent = "Getting your location…";
   navigator.geolocation.getCurrentPosition(pos => {
@@ -155,12 +158,17 @@ function nearMe() {
     const all = rows
       .filter(r => !isNaN(r.lat) && !isNaN(r.lng))
       .map(r => ({ ...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng) }))
-      .filter(r => r._dist <= NEAR_RADIUS_MILES)
+      .filter(r => r._dist <= radius)
       .sort((a, b) => a._dist - b._dist);
     const near = all.slice(0, NEAR_MAX_RESULTS);
     render(near, near.length
-      ? `Closest ${near.length} of ${all.length} within ${NEAR_RADIUS_MILES} mi (GPS accuracy ±${Math.round(pos.coords.accuracy)} m)`
-      : `Nothing within ${NEAR_RADIUS_MILES} mi. Try searching instead.`);
+      ? `Closest ${near.length} of ${all.length} within ${radius} mi (GPS accuracy ±${Math.round(pos.coords.accuracy)} m)`
+      : `Nothing within ${radius} mi. Try searching instead.`);
+    if (radius === NEAR_RADIUS_MILES) {
+      $("wideNearBtn").hidden = all.length >= NEAR_MAX_RESULTS;
+    } else {
+      $("wideNearBtn").hidden = true;
+    }
   }, err => {
     const msg = {
       1: "Location permission denied. Enable location for this site in your browser settings, or search by address.",
@@ -185,6 +193,7 @@ async function load() {
 }
 
 $("nearBtn").addEventListener("click", () => nearMe());
+$("wideNearBtn").addEventListener("click", () => nearMe(WIDE_NEAR_RADIUS_MILES));
 $("search").addEventListener("input", doSearch);
 load();
 </script>

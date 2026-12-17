@@ -187,6 +187,7 @@ async function load() {
     rows = toObjects(parseCSV(text));
     const withGeo = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng)).length;
     render([], `${rows.length} gate codes loaded (${withGeo} with GPS).`);
+    nearMe();
   } catch (e) {
     $("status").textContent = "Could not load gate codes. Check the CSV link and connection.";
   }

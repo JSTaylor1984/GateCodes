@@ -28,6 +28,8 @@
   dialog h2 { margin:0 0 12px; font-size:1.1rem; }
   .form-field { display:flex; flex-direction:column; gap:5px; margin-bottom:12px; }
   .form-field input { width:100%; }
+  .checkbox-label { display:flex; align-items:center; gap:8px; }
+  .form-field input[type="checkbox"] { flex:0 0 auto; width:auto; padding:0; }
   .form-actions { display:flex; justify-content:flex-end; gap:8px; }
   .form-actions button[type="button"] { background:var(--muted); }
   #status { color:var(--muted); font-size:.9rem; margin:6px 0 10px; }
@@ -57,7 +59,12 @@
   <form id="gateSubmission">
     <h2>Submit a new gate code</h2>
     <div class="form-field">
-      <label for="gateAddress">Address (optional)</label>
+      <label class="checkbox-label" for="notAtLocation">
+        <input id="notAtLocation" type="checkbox"> I’m not currently at this location
+      </label>
+    </div>
+    <div class="form-field">
+      <label for="gateAddress">Address</label>
       <input id="gateAddress" type="text" autocomplete="street-address">
     </div>
     <div class="form-field">
@@ -208,25 +215,21 @@ function nearMe(radius = NEAR_RADIUS_MILES) {
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
 }
 
-function openGateSubmission() {
+function getSubmissionLocation() {
   if (!navigator.geolocation) {
-    $("status").textContent = "GPS not supported on this device.";
+    $("gpsDetails").textContent = "GPS not supported. Select the checkbox and provide an address.";
     return;
   }
 
-  $("gateAddress").value = "";
-  $("gateCode").value = "";
-  delete $("gateSubmission").dataset.latitude;
-  delete $("gateSubmission").dataset.longitude;
   $("gpsDetails").textContent = "Getting GPS coordinates…";
-  $("gateForm").showModal();
-
   navigator.geolocation.getCurrentPosition(pos => {
+    if ($("notAtLocation").checked) return;
     $("gpsDetails").textContent =
       `GPS: ${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)} (accuracy ±${Math.round(pos.coords.accuracy)} m)`;
     $("gateSubmission").dataset.latitude = pos.coords.latitude;
     $("gateSubmission").dataset.longitude = pos.coords.longitude;
   }, err => {
+    if ($("notAtLocation").checked) return;
     const msg = {
       1: "Location permission denied. Enable location for this site and try again.",
       2: "Location unavailable. Check GPS/signal and try again.",
@@ -234,6 +237,29 @@ function openGateSubmission() {
     };
     $("gpsDetails").textContent = msg[err.code] || "Could not get location.";
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+}
+
+function openGateSubmission() {
+  $("notAtLocation").checked = false;
+  $("gateAddress").value = "";
+  $("gateCode").value = "";
+  delete $("gateSubmission").dataset.latitude;
+  delete $("gateSubmission").dataset.longitude;
+  $("gateAddress").required = false;
+  $("gateForm").showModal();
+  getSubmissionLocation();
+}
+
+function updateSubmissionLocationMode() {
+  const notAtLocation = $("notAtLocation").checked;
+  $("gateAddress").required = notAtLocation;
+  if (notAtLocation) {
+    delete $("gateSubmission").dataset.latitude;
+    delete $("gateSubmission").dataset.longitude;
+    $("gpsDetails").textContent = "Address required. GPS coordinates will not be included.";
+  } else {
+    getSubmissionLocation();
+  }
 }
 
 async function load() {
@@ -254,18 +280,20 @@ $("nearBtn").addEventListener("click", () => nearMe());
 $("wideNearBtn").addEventListener("click", () => nearMe(WIDE_NEAR_RADIUS_MILES));
 $("submitGateBtn").addEventListener("click", openGateSubmission);
 $("cancelGateSubmit").addEventListener("click", () => $("gateForm").close());
+$("notAtLocation").addEventListener("change", updateSubmissionLocationMode);
 $("gateSubmission").addEventListener("submit", event => {
   event.preventDefault();
+  const notAtLocation = $("notAtLocation").checked;
   const latitude = event.currentTarget.dataset.latitude;
   const longitude = event.currentTarget.dataset.longitude;
-  if (!latitude || !longitude) {
+  if (!notAtLocation && (latitude == null || longitude == null)) {
     $("gpsDetails").textContent = "GPS coordinates are required before sending the request.";
     return;
   }
 
   const address = $("gateAddress").value.trim();
   const gateCode = $("gateCode").value.trim();
-  if (!gateCode) return;
+  if (!gateCode || (notAtLocation && !address)) return;
 
   const subject = "Gate code addition request";
   const body = [
@@ -273,8 +301,7 @@ $("gateSubmission").addEventListener("submit", event => {
     "",
     `Gate code: ${gateCode}`,
     `Address: ${address || "Not provided"}`,
-    `Latitude: ${latitude}`,
-    `Longitude: ${longitude}`,
+    ...(notAtLocation ? [] : [`Latitude: ${latitude}`, `Longitude: ${longitude}`]),
     "",
     "Sent from Gate Code Finder"
   ].join("\n");

@@ -82,6 +82,7 @@
 <script>
 // ====== CONFIG ======
 const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRctCTTuhMRrHoIEWvrwizhJckNTRJWsgb_davDUagVr1K5tvyS-FbGvMvcsFYT5fACCpRVD-XuxDu8/pub?gid=923509075&single=true&output=csv";
+const INVALID_REPORT_ENDPOINT = "https://script.google.com/macros/s/AKfycbzqktXNr3On6pzsZm6aGkBUrQpfeGWoppZfyPHog_fTk1v0HkdSkq4dxxAXlcWSu8Cc8Q/exec";
 const NEAR_RADIUS_MILES = 0.5;   // how far to look when using "Near me"
 const WIDE_NEAR_RADIUS_MILES = 1;
 const MAX_RESULTS = 50;
@@ -161,15 +162,7 @@ function render(list, note) {
     const nav = hasGeo
       ? `<a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination || `${r.lat},${r.lng}`)}">Directions</a>`
       : `<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.display + " " + r.zip)}">Map</a>`;
-    const reportBody = [
-      "I am reporting this gate code as invalid.",
-      "",
-      `Gate code: ${r.gatecode}`,
-      `Address: ${r.display || "Not provided"}`,
-      `ZIP: ${r.zip || "Not provided"}`,
-      ...(hasGeo ? [`Latitude: ${r.lat}`, `Longitude: ${r.lng}`] : [])
-    ].join("\n");
-    const report = `<a href="mailto:jstaylor1984@gmail.com?subject=${encodeURIComponent("Invalid gate code report")}&body=${encodeURIComponent(reportBody)}">Report invalid code</a>`;
+    const report = `<a href="#" class="report-invalid" data-gate-code="${esc(r.gatecode)}" data-address="${esc(r.display)}" data-zip="${esc(r.zip)}" data-lat="${hasGeo ? r.lat : ""}" data-lng="${hasGeo ? r.lng : ""}">Report invalid code</a>`;
     return `<div class="card">
       <div class="addr">${esc(r.display)}</div>
       <div class="code">${esc(r.gatecode)}</div>
@@ -291,6 +284,40 @@ $("wideNearBtn").addEventListener("click", () => nearMe(WIDE_NEAR_RADIUS_MILES))
 $("submitGateBtn").addEventListener("click", openGateSubmission);
 $("cancelGateSubmit").addEventListener("click", () => $("gateForm").close());
 $("notAtLocation").addEventListener("change", updateSubmissionLocationMode);
+$("results").addEventListener("click", async event => {
+  const link = event.target.closest("a.report-invalid");
+  if (!link) return;
+  event.preventDefault();
+
+  if (!INVALID_REPORT_ENDPOINT) {
+    $("status").textContent = "Invalid-code reporting is not configured yet.";
+    return;
+  }
+  if (link.dataset.sending === "true") return;
+
+  link.dataset.sending = "true";
+  link.textContent = "Sending…";
+  try {
+    await fetch(INVALID_REPORT_ENDPOINT, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify({
+        gateCode: link.dataset.gateCode,
+        address: link.dataset.address,
+        zip: link.dataset.zip,
+        latitude: link.dataset.lat,
+        longitude: link.dataset.lng
+      })
+    });
+    link.textContent = "Report submitted";
+    $("status").textContent = "Thanks. Your invalid-code report was submitted.";
+  } catch (error) {
+    delete link.dataset.sending;
+    link.textContent = "Report invalid code";
+    $("status").textContent = "Could not submit the report. Please try again later.";
+  }
+});
 $("gateSubmission").addEventListener("submit", event => {
   event.preventDefault();
   const notAtLocation = $("notAtLocation").checked;

@@ -43,6 +43,7 @@
 const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRctCTTuhMRrHoIEWvrwizhJckNTRJWsgb_davDUagVr1K5tvyS-FbGvMvcsFYT5fACCpRVD-XuxDu8/pub?gid=923509075&single=true&output=csv";
 const NEAR_RADIUS_MILES = 0.25;   // how far to look when using "Near me"
 const MAX_RESULTS = 50;
+const NEAR_MAX_RESULTS = 10;   // how many to show for "Near me"  
 // ====================
 
 let rows = [];
@@ -143,19 +144,21 @@ function nearMe() {
   $("status").textContent = "Getting your location…";
   navigator.geolocation.getCurrentPosition(pos => {
     userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    const near = rows
+    $("search").value = "";
+    const all = rows
       .filter(r => !isNaN(r.lat) && !isNaN(r.lng))
       .map(r => ({ ...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng) }))
       .filter(r => r._dist <= NEAR_RADIUS_MILES)
       .sort((a, b) => a._dist - b._dist);
+    const near = all.slice(0, NEAR_MAX_RESULTS);
     render(near, near.length
-      ? `${near.length} gate code(s) within ${NEAR_RADIUS_MILES} mi (GPS accuracy ±${Math.round(pos.coords.accuracy)} m)`
+      ? `Closest ${near.length} of ${all.length} within ${NEAR_RADIUS_MILES} mi (GPS accuracy ±${Math.round(pos.coords.accuracy)} m)`
       : `Nothing within ${NEAR_RADIUS_MILES} mi. Try searching instead.`);
   }, err => {
     const msg = {
-      1: "Location permission denied. Enable location for this site in your browser settings.",
-      2: "Location unavailable. Check GPS/signal.",
-      3: "Location request timed out. Try again."
+      1: "Location permission denied. Enable location for this site in your browser settings, or search by address.",
+      2: "Location unavailable. Check GPS/signal, or search by address.",
+      3: "Location request timed out. Tap “Near me” to try again."
     };
     $("status").textContent = msg[err.code] || "Could not get location.";
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
@@ -169,20 +172,22 @@ async function load() {
     try { localStorage.setItem("gatecodes_csv", text); } catch (e) {}
     rows = toObjects(parseCSV(text));
     const withGeo = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng)).length;
-    render([], `${rows.length} gate codes loaded (${withGeo} with GPS). Tap “Near me” or search.`);
+    render([], `${rows.length} gate codes loaded (${withGeo} with GPS).`);
+    nearMe();
   } catch (e) {
     let cached = null;
     try { cached = localStorage.getItem("gatecodes_csv"); } catch (e2) {}
     if (cached) {
       rows = toObjects(parseCSV(cached));
       render([], `Offline: using saved copy (${rows.length} entries).`);
+      nearMe();
     } else {
       $("status").textContent = "Could not load gate codes. Check the CSV link and connection.";
     }
   }
 }
 
-$("nearBtn").addEventListener("click", nearMe);
+$("nearBtn").addEventListener("click", () => nearMe());
 $("search").addEventListener("input", doSearch);
 load();
 </script>

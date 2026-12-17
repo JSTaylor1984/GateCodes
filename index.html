@@ -161,12 +161,21 @@ function render(list, note) {
     const nav = hasGeo
       ? `<a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination || `${r.lat},${r.lng}`)}">Directions</a>`
       : `<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.display + " " + r.zip)}">Map</a>`;
+    const reportBody = [
+      "I am reporting this gate code as invalid.",
+      "",
+      `Gate code: ${r.gatecode}`,
+      `Address: ${r.display || "Not provided"}`,
+      `ZIP: ${r.zip || "Not provided"}`,
+      ...(hasGeo ? [`Latitude: ${r.lat}`, `Longitude: ${r.lng}`] : [])
+    ].join("\n");
+    const report = `<a href="mailto:jstaylor1984@gmail.com?subject=${encodeURIComponent("Invalid gate code report")}&body=${encodeURIComponent(reportBody)}">Report invalid code</a>`;
     return `<div class="card">
       <div class="addr">${esc(r.display)}</div>
       <div class="code">${esc(r.gatecode)}</div>
       <div class="meta">${esc(r.zip)}${dist}</div>
       ${r.notes ? `<div class="meta">${esc(r.notes)}</div>` : ""}
-      <div style="margin-top:6px">${nav}</div>
+      <div style="margin-top:6px">${nav} · ${report}</div>
     </div>`;
   }).join("");
 }

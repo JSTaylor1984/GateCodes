@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gate Code Finder</title>
 <style>
-  :root { --bg:#f4f4f6; --card:#fff; --text:#1c1c1e; --muted:#6b6b70; --accent:#4d148c; }
+  :root { --bg:#f4f4f6; --card:#fff; --text:#1c1c1e; --muted:#6b6b70; --accent:#4d148c; --danger:#d32f2f; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#111; --card:#1e1e20; --text:#f2f2f2; --muted:#9a9aa0; --accent:#b57edc; }
+    :root { --bg:#111; --card:#1e1e20; --text:#f2f2f2; --muted:#9a9aa0; --accent:#b57edc; --danger:#ff6b6b; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
@@ -40,6 +40,8 @@
   .code { font-size:1.6rem; font-weight:700; color:var(--accent); margin:4px 0; letter-spacing:.5px; word-break:break-word; }
   .meta { color:var(--muted); font-size:.9rem; }
   .card a { color:var(--accent); font-weight:600; text-decoration:none; }
+  .actions { display:flex; justify-content:space-between; align-items:center; margin-top:8px; }
+  .card a.report-invalid { color:var(--danger); font-weight:600; }
 </style>
 </head>
 <body>
@@ -95,6 +97,7 @@ const RETRIES = 3;
 
 let rows = [];
 let userPos = null;
+let lastAccuracy = null;
 
 const $ = id => document.getElementById(id);
 
@@ -172,14 +175,18 @@ function render(list, note) {
       <div class="code">${esc(r.gatecode)}</div>
       <div class="meta">${esc(r.zip)}${dist}</div>
       ${r.notes ? `<div class="meta">${esc(r.notes)}</div>` : ""}
-      <div style="margin-top:6px">${nav} · ${report}</div>
+      <div class="actions">${nav}${report}</div>
     </div>`;
   }).join("");
 }
 
 function doSearch() {
   const q = $("search").value.trim().toLowerCase();
-  if (!q) { render([], `${rows.length} gate codes loaded. Tap “Near me” or search.`); return; }
+  if (!q) {
+    if (userPos) showNear();
+    else render([], `${rows.length} gate codes loaded. Tap “Near me” or search.`);
+    return;
+  }
   const hits = rows
     .filter(r => `${r.display} ${r.zip} ${r.notes}`.toLowerCase().includes(q))
     .map(r => ({
@@ -193,26 +200,28 @@ function doSearch() {
     (hits.length > MAX_RESULTS ? ` (showing first ${MAX_RESULTS})` : ""));
 }
 
+function showNear(radius = NEAR_RADIUS_MILES) {
+  if (!userPos) return;
+  const all = rows
+    .filter(r => !isNaN(r.lat) && !isNaN(r.lng))
+    .map(r => ({ ...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng) }))
+    .filter(r => r._dist <= radius)
+    .sort((a, b) => a._dist - b._dist);
+  const near = all.slice(0, NEAR_MAX_RESULTS);
+  render(near, near.length
+    ? `Closest ${near.length} of ${all.length} within ${radius} mi (GPS accuracy ±${Math.round(lastAccuracy)} m)`
+    : `Nothing within ${radius} mi. Try searching instead.`);
+  $("wideNearBtn").hidden = !(radius === NEAR_RADIUS_MILES && all.length < NEAR_MAX_RESULTS);
+}
+
 function nearMe(radius = NEAR_RADIUS_MILES) {
   if (!navigator.geolocation) { $("status").textContent = "GPS not supported on this device."; return; }
   $("status").textContent = "Getting your location…";
   navigator.geolocation.getCurrentPosition(pos => {
     userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    lastAccuracy = pos.coords.accuracy;
     $("search").value = "";
-    const all = rows
-      .filter(r => !isNaN(r.lat) && !isNaN(r.lng))
-      .map(r => ({ ...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng) }))
-      .filter(r => r._dist <= radius)
-      .sort((a, b) => a._dist - b._dist);
-    const near = all.slice(0, NEAR_MAX_RESULTS);
-    render(near, near.length
-      ? `Closest ${near.length} of ${all.length} within ${radius} mi (GPS accuracy ±${Math.round(pos.coords.accuracy)} m)`
-      : `Nothing within ${radius} mi. Try searching instead.`);
-    if (radius === NEAR_RADIUS_MILES) {
-      $("wideNearBtn").hidden = all.length >= NEAR_MAX_RESULTS;
-    } else {
-      $("wideNearBtn").hidden = true;
-    }
+    showNear(radius);
   }, err => {
     const msg = {
       1: "Location permission denied. Enable location for this site in your browser settings, or search by address.",
@@ -297,11 +306,12 @@ async function load() {
   let cached = null;
   try { cached = localStorage.getItem(CACHE_KEY); } catch (e) {}
 
-  // show the saved copy right away
+  // show the saved copy and nearby codes right away
   if (cached) {
     rows = toObjects(parseCSV(cached));
-    render([], `Saved copy loaded (${rows.length} entries). Checking for updates…`);
     nearMe();
+  } else {
+    $("status").textContent = "Loading gate codes…";
   }
 
   try {
@@ -309,17 +319,14 @@ async function load() {
     try { localStorage.setItem(CACHE_KEY, text); } catch (e) {}
     if (text !== cached) {
       rows = toObjects(parseCSV(text));
-      const withGeo = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng)).length;
-      render([], `${rows.length} gate codes loaded (${withGeo} with GPS).`);
-      nearMe();
-    } else {
-      $("status").textContent = `${rows.length} gate codes up to date.`;
+      if (userPos) showNear();     // refresh the list with the new data
+      else if (!cached) nearMe();  // first visit: now that data is here, get location
     }
   } catch (e) {
     if (!cached) {
       $("status").textContent = "Could not load gate codes (" + e.message + "). Check your connection and reload.";
     } else {
-      $("status").textContent = "Showing saved copy. Could not check for updates, so it may be out of date.";
+      $("status").textContent += " (Could not check for updates, so this may be out of date.)";
     }
   }
 }

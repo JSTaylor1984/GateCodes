@@ -1,0 +1,29 @@
+name: Refresh gate codes
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download CSV
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 -o new.csv "https://docs.google.com/spreadsheets/d/e/2PACX-1vRctCTTuhMRrHoIEWvrwizhJckNTRJWsgb_davDUagVr1K5tvyS-FbGvMvcsFYT5fACCpRVD-XuxDu8/pub?gid=923509075&single=true&output=csv"
+          test "$(wc -l < new.csv)" -gt 1
+          head -1 new.csv | grep -qi "gate"
+          mv new.csv data.csv
+
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add data.csv
+          git diff --cached --quiet || (git commit -m "Update gate codes" && git push)

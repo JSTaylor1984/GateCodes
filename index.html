@@ -18,6 +18,7 @@
           background:var(--card); color:var(--text); }
   button { padding:12px 16px; font-size:1rem; border:0; border-radius:8px;
            background:var(--accent); color:#fff; font-weight:600; cursor:pointer; white-space:nowrap; }
+  button:disabled { opacity:.6; cursor:default; }
   .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
                      overflow:hidden; clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
   #wideNearBtn { margin-bottom:10px; }
@@ -50,7 +51,7 @@
     <input id="search" type="search" placeholder="Search address, street, zip..." aria-controls="results">
   </div>
   <button id="wideNearBtn" hidden>📍 Search within 1 mile</button>
-  <button id="submitGateBtn">✉️ Submit a new gate code</button>
+  <button id="submitGateBtn">➕ Submit a new gate code</button>
   <div id="status" role="status" aria-live="polite">Loading gate codes…</div>
   <div id="results" aria-label="Gate code results"></div>
 </main>
@@ -74,7 +75,7 @@
     <div id="gpsDetails" class="meta">Getting GPS coordinates…</div>
     <div class="form-actions">
       <button id="cancelGateSubmit" type="button">Cancel</button>
-      <button type="submit">Send email</button>
+      <button type="submit">Submit</button>
     </div>
   </form>
 </dialog>
@@ -83,10 +84,13 @@
 // ====== CONFIG ======
 const CSV_URL = "data.csv";
 const INVALID_REPORT_ENDPOINT = "https://script.google.com/macros/s/AKfycbzqktXNr3On6pzsZm6aGkBUrQpfeGWoppZfyPHog_fTk1v0HkdSkq4dxxAXlcWSu8Cc8Q/exec";
-const NEAR_RADIUS_MILES = 0.5;   // how far to look when using "Near me"
-const WIDE_NEAR_RADIUS_MILES = 1;
-const MAX_RESULTS = 50;
-const NEAR_MAX_RESULTS = 10;   // how many to show for "Near me"  
+const NEAR_RADIUS_MILES = 0.5;       // how far to look when using "Near me"
+const WIDE_NEAR_RADIUS_MILES = 1;    // radius for the "Search within 1 mile" button
+const MAX_RESULTS = 50;              // max results for typed searches
+const NEAR_MAX_RESULTS = 10;         // how many to show for "Near me"
+const CACHE_KEY = "gatecodes_csv";
+const FETCH_TIMEOUT_MS = 12000;
+const RETRIES = 3;
 // ====================
 
 let rows = [];
@@ -194,6 +198,7 @@ function nearMe(radius = NEAR_RADIUS_MILES) {
   $("status").textContent = "Getting your location…";
   navigator.geolocation.getCurrentPosition(pos => {
     userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    $("search").value = "";
     const all = rows
       .filter(r => !isNaN(r.lat) && !isNaN(r.lng))
       .map(r => ({ ...r, _dist: miles(userPos.lat, userPos.lng, r.lat, r.lng) }))
@@ -265,17 +270,57 @@ function updateSubmissionLocationMode() {
   }
 }
 
+async function fetchCSV() {
+  let lastErr;
+  for (let attempt = 0; attempt < RETRIES; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(CSV_URL, { cache: "no-cache", signal: ctrl.signal });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      const table = parseCSV(text);
+      const hdr = (table[0] || []).join(",").toLowerCase();
+      if (table.length < 2 || !/gate|code/.test(hdr)) throw new Error("Unexpected data");
+      return text;
+    } catch (e) {
+      lastErr = e;
+      await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
+}
+
 async function load() {
-  try {
-    const res = await fetch(CSV_URL, { cache: "no-store" });
-    if (!res.ok) throw new Error(res.status);
-    const text = await res.text();
-    rows = toObjects(parseCSV(text));
-    const withGeo = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng)).length;
-    render([], `${rows.length} gate codes loaded (${withGeo} with GPS).`);
+  let cached = null;
+  try { cached = localStorage.getItem(CACHE_KEY); } catch (e) {}
+
+  // show the saved copy right away
+  if (cached) {
+    rows = toObjects(parseCSV(cached));
+    render([], `Saved copy loaded (${rows.length} entries). Checking for updates…`);
     nearMe();
+  }
+
+  try {
+    const text = await fetchCSV();
+    try { localStorage.setItem(CACHE_KEY, text); } catch (e) {}
+    if (text !== cached) {
+      rows = toObjects(parseCSV(text));
+      const withGeo = rows.filter(r => !isNaN(r.lat) && !isNaN(r.lng)).length;
+      render([], `${rows.length} gate codes loaded (${withGeo} with GPS).`);
+      nearMe();
+    } else {
+      $("status").textContent = `${rows.length} gate codes up to date.`;
+    }
   } catch (e) {
-    $("status").textContent = "Could not load gate codes. Check the CSV link and connection.";
+    if (!cached) {
+      $("status").textContent = "Could not load gate codes (" + e.message + "). Check your connection and reload.";
+    } else {
+      $("status").textContent = "Showing saved copy. Could not check for updates, so it may be out of date.";
+    }
   }
 }
 
@@ -284,6 +329,8 @@ $("wideNearBtn").addEventListener("click", () => nearMe(WIDE_NEAR_RADIUS_MILES))
 $("submitGateBtn").addEventListener("click", openGateSubmission);
 $("cancelGateSubmit").addEventListener("click", () => $("gateForm").close());
 $("notAtLocation").addEventListener("change", updateSubmissionLocationMode);
+$("search").addEventListener("input", doSearch);
+
 $("results").addEventListener("click", async event => {
   const link = event.target.closest("a.report-invalid");
   if (!link) return;
@@ -318,13 +365,15 @@ $("results").addEventListener("click", async event => {
     $("status").textContent = "Could not submit the report. Please try again later.";
   }
 });
-$("gateSubmission").addEventListener("submit", event => {
+
+$("gateSubmission").addEventListener("submit", async event => {
   event.preventDefault();
+  const form = event.currentTarget;
   const notAtLocation = $("notAtLocation").checked;
-  const latitude = event.currentTarget.dataset.latitude;
-  const longitude = event.currentTarget.dataset.longitude;
+  const latitude = form.dataset.latitude;
+  const longitude = form.dataset.longitude;
   if (!notAtLocation && (latitude == null || longitude == null)) {
-    $("gpsDetails").textContent = "GPS coordinates are required before sending the request.";
+    $("gpsDetails").textContent = "GPS coordinates are required before submitting.";
     return;
   }
 
@@ -332,22 +381,33 @@ $("gateSubmission").addEventListener("submit", event => {
   const gateCode = $("gateCode").value.trim();
   if (!gateCode || (notAtLocation && !address)) return;
 
-  const subject = "Gate code addition request";
-  const body = [
-    "Please add this gate code to the database:",
-    "",
-    `Gate code: ${gateCode}`,
-    `Address: ${address || "Not provided"}`,
-    ...(notAtLocation ? [] : [`Latitude: ${latitude}`, `Longitude: ${longitude}`]),
-    "",
-    "Sent from Gate Code Finder"
-  ].join("\n");
-
-  window.location.href =
-    `mailto:jstaylor1984@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  $("gateForm").close();
+  const submitBtn = form.querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Sending…";
+  try {
+    await fetch(INVALID_REPORT_ENDPOINT, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify({
+        type: "new_code",
+        gateCode,
+        address,
+        notAtLocation,
+        latitude: notAtLocation ? "" : latitude,
+        longitude: notAtLocation ? "" : longitude
+      })
+    });
+    $("gateForm").close();
+    $("status").textContent = "Thanks. Your new gate code was submitted for review.";
+  } catch (error) {
+    $("gpsDetails").textContent = "Could not submit. Check your connection and try again.";
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Submit";
+  }
 });
-$("search").addEventListener("input", doSearch);
+
 load();
 </script>
 </body>
